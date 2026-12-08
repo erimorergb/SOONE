@@ -274,19 +274,6 @@
    "cm": 1
   },
   {
-   "list_key": "hotel-director",
-   "id": "lotte-hotel-sapphire-ballroom",
-   "en": "LOTTE HOTEL Sapphire Ballroom",
-   "kr": "롯데호텔 사파이어볼룸",
-   "count": 24,
-   "wide": [],
-   "filled": [],
-   "order": [],
-   "has_cover": false,
-   "ver": 0,
-   "sort": 2
-  },
-  {
    "list_key": "bright-director",
    "id": "lavre-ednia",
    "en": "lavre ednia",
