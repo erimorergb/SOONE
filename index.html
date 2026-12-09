@@ -1534,13 +1534,17 @@ const ArLB = (() => {
         try {
           await this.check(); this.ok = true;
           const txt = await this.api('/contents/' + DATA_PATH + '?ref=' + encodeURIComponent(this.info[MAIN].branch), { headers:{ 'Accept':'application/vnd.github.raw' }, raw:true });
-          return JSON.parse(txt);
+          const d = JSON.parse(txt); this.setBase(d); return d;
         } catch(e){ if(e.status === 404 && this.ok) return { venues:[], site:[] }; this.ok = false; console.warn('[archive] 관리자 확인 실패', e); }
       }
       try { const r = await fetch(DATA_PATH + '?t=' + Date.now(), { cache:'no-store' }); if(r.ok) return await r.json(); } catch(e){}
       return { venues:[], site:[] };
     },
-    saveVenue(){ this.dirty = true; }, deleteVenue(){ this.dirty = true; }, saveSite(){ this.dirty = true; },
+    /* 여러 기기·창에서 고쳐도 서로 덮어쓰지 않게: 불러온 상태(base)를 기억하고, 저장할 땐 '내가 고친 홀'만 최신 목록에 끼워 넣음 */
+    setBase(d){ this.base = new Map(); (d.venues || []).forEach(r => this.base.set(r.list_key + '/' + r.id, JSON.stringify(r))); this.touched = new Set(); this.removed = new Set(); },
+    saveVenue(v){ this.dirty = true; if(v){ (this.touched = this.touched || new Set()).add(v.list_key + '/' + v.id); } },
+    deleteVenue(v){ this.dirty = true; if(v){ const k = v.list_key + '/' + v.id; (this.removed = this.removed || new Set()).add(k); if(this.touched) this.touched.delete(k); } },
+    saveSite(){ this.dirty = true; },
     /* 사진은 줄이자마자 바로 GitHub에 올려 두고(메모리에 쌓지 않음), 목록 저장(커밋) 때는 주소만 묶음 */
     async put(path, blob, preview, repo, quick){
       repo = repo || MAIN;
@@ -1566,7 +1570,10 @@ const ArLB = (() => {
     async session(){ return !!(this.token && this.ok); },
     async signIn(token){ this.token = token; try { await this.check(); } catch(e){ this.token = ''; throw e; } this.ok = true; localStorage.setItem('soone-gh-token', token); },
     async signOut(){ this.token = ''; this.ok = false; localStorage.removeItem('soone-gh-token'); },
-    commit(msg){ this.chain = this.chain.then(() => this._commit(msg)).catch(e => { setStatus(''); fail(e, '사이트에 저장하지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요.'); }); return this.chain; },
+    commit(msg){ this.chain = this.chain.then(() => this._commit(msg)).catch(e => {
+      setStatus('');
+      if(e && e.conflict){ alert('다른 기기(또는 다른 창)에서 먼저 바뀐 홀이 있어요: ' + e.conflict.join(', ') + '\n덮어쓰지 않도록 이번 변경은 저장하지 않았어요. 확인을 누르면 최신 상태로 새로고침해요.'); this.dirty = false; this.pending.clear(); cMsgs = []; S.busy = false; location.reload(); return; }
+      fail(e, '사이트에 저장하지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요.'); }); return this.chain; },
     /* 사진 저장소들 먼저, 홀 목록(data.json)은 마지막에 본 저장소에 */
     async _commit(msg){
       if(!this.pending.size && !this.dirty) return;
@@ -1576,7 +1583,7 @@ const ArLB = (() => {
       for(const repo of Object.keys(byRepo)){ if(repo !== MAIN) await this._commitRepoRetry(repo, byRepo[repo], msg, false); }
       await this._commitRepoRetry(MAIN, byRepo[MAIN] || [], msg, true);
       items.forEach(x => { const k = keyOf(x.repo, x.path); if(this.pending.get(k) === x) this.pending.delete(k); });
-      if(wasDirty) this.dirty = false;
+      if(wasDirty) this.dirty = !!((this.touched && this.touched.size) || (this.removed && this.removed.size));
       setStatus('저장됨 · 1~2분 뒤 사이트에 반영돼요'); toast('✓ 저장 완료 · 1~2분 뒤 손님 화면에 보여요', 'done');
     },
     /* 다른 저장과 겹쳐 '최신이 아님'(422)이 나오면 최신 상태를 다시 받아 자동으로 재시도 */
@@ -1599,15 +1606,41 @@ const ArLB = (() => {
         dels.forEach(p => { if(have.has(p)) tree.push({ path:p, mode:'100644', type:'blob', sha:null }); });
       }
       items.filter(x => x.sha).forEach(x => tree.push({ path:x.path, mode:'100644', type:'blob', sha:x.sha }));
+      let merged = null;
       if(withData){
-        const all = []; LIST_KEYS.forEach(k => S.venues[k].forEach(v => { const o = { list_key:v.list_key, id:v.id, en:v.en, kr:v.kr, count:v.count, wide:v.wide, filled:v.filled, order:ord(v), has_cover:v.has_cover, ver:v.ver, sort:v.sort }; if(v.repo) o.repo = v.repo; if(v.ratio) o.ratio = pruneRatio(v); if(v.mini && v.mini.length){ const has = new Set(ord(v)); o.mini = v.mini.filter(x => has.has(x)); } if(v.cm && v.has_cover) o.cm = 1; all.push(o); }));
-        const data = JSON.stringify({ venues:all, site:Object.keys(S.site).map(slot => ({ slot, ver:S.site[slot] })) }, null, 1);
+        const all = []; LIST_KEYS.forEach(k => S.venues[k].forEach(v => all.push(rowOf(v))));
+        let remote = { venues:[], site:[] };
+        try { remote = JSON.parse(await this.api('/contents/' + DATA_PATH + '?ref=' + ref.object.sha, { headers:{ 'Accept':'application/vnd.github.raw' }, raw:true })); }
+        catch(e){ if(e.status !== 404) throw e; }
+        const base = this.base || new Map(), touched = new Set(this.touched || []), removed = new Set(this.removed || []);
+        this._snapT = touched; this._snapR = removed;
+        const rmap = new Map((remote.venues || []).map(r => [r.list_key + '/' + r.id, r])), lmap = new Map(all.map(r => [r.list_key + '/' + r.id, r]));
+        /* 내가 고친 홀을 다른 기기/창에서 먼저 바꿨으면 덮어쓰지 않고 멈춤 */
+        const clash = [...touched, ...removed].filter(k => { const r = rmap.get(k); return (r ? JSON.stringify(r) : null) !== (base.has(k) ? base.get(k) : null); });
+        if(clash.length){ const e = new Error('conflict'); e.conflict = clash.map(k => (rmap.get(k) || lmap.get(k) || { en:k }).en); throw e; }
+        const out = (remote.venues || []).filter(r => !removed.has(r.list_key + '/' + r.id)).map(r => { const k = r.list_key + '/' + r.id; return touched.has(k) && lmap.has(k) ? lmap.get(k) : r; });
+        touched.forEach(k => { if(!rmap.has(k) && lmap.has(k)) out.push(lmap.get(k)); });
+        const site = {}; (remote.site || []).forEach(x => { site[x.slot] = x.ver; }); Object.keys(S.site).forEach(sl => { site[sl] = Math.max(site[sl] || 0, S.site[sl] || 0); });
+        merged = { venues:out, site:Object.keys(site).map(slot => ({ slot, ver:site[slot] })) };
+        const data = JSON.stringify(merged, null, 1);
         tree.push({ path:DATA_PATH, mode:'100644', type:'blob', content:data });
       }
       if(!tree.length) return;
       const nt = await this.api('/git/trees', { method:'POST', repo, body:JSON.stringify({ base_tree:head.tree.sha, tree }) });
       const c = await this.api('/git/commits', { method:'POST', repo, body:JSON.stringify({ message:'Archive: ' + (msg || '업데이트'), tree:nt.sha, parents:[ref.object.sha] }) });
       await this.api('/git/refs/heads/' + branch, { method:'PATCH', repo, body:JSON.stringify({ sha:c.sha }) });
+      if(merged){
+        /* 저장 성공: 기준 상태를 최신으로. 다른 기기에서 바뀐 홀은 이 화면에도 반영 */
+        const mine = new Set(this.touched || []);   // 저장 중에 새로 고친 홀도 포함 (이 화면 것 유지)
+        const laterT = [...(this.touched || [])].filter(k => !this._snapT.has(k)), laterR = [...(this.removed || [])].filter(k => !this._snapR.has(k));
+        this.setBase(merged); laterT.forEach(k => this.touched.add(k)); laterR.forEach(k => this.removed.add(k));
+        const outside = merged.venues.filter(r => !mine.has(r.list_key + '/' + r.id));
+        let changed = false;
+        outside.forEach(r => { const list = S.venues[r.list_key]; if(!list) return; const i = list.findIndex(v => v.id === r.id); const nv = rowToVenue(r);
+          if(i < 0){ list.push(nv); changed = true; } else if(JSON.stringify(r) !== JSON.stringify(rowOf(list[i]))){ list[i] = nv; changed = true; } });
+        LIST_KEYS.forEach(k => { const keep = new Set(merged.venues.filter(r => r.list_key === k).map(r => r.id)); const before = S.venues[k].length; S.venues[k] = S.venues[k].filter(v => keep.has(v.id) || mine.has(k + '/' + v.id)); if(S.venues[k].length !== before) changed = true; });
+        if(changed) setTimeout(render, 0);
+      }
     }
   };
   function toB64(blob){ return new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.onerror = rej; fr.readAsDataURL(blob); }); }
@@ -2219,7 +2252,7 @@ const ArLB = (() => {
     e.preventDefault();
     const f = e.target, err = f.querySelector('[data-login-err]');
     err.textContent = '';
-    try { await store.signIn(f.pw.value.trim()); S.admin = true; S.login = false; await loadData(); render(); }
+    try { await store.signIn(f.pw.value.trim()); S.admin = true; S.login = false; await loadData(); render(); setTimeout(slimSite, 3000); }
     catch(x){ console.error(x); err.textContent = '토큰을 확인해 주세요. (SOONE 저장소 쓰기 권한이 필요해요)'; }
   });
 
@@ -2333,13 +2366,17 @@ const ArLB = (() => {
   /* 저장이 끝나기 전에 창을 닫으려 하면 알림 */
   window.addEventListener('beforeunload', e => { if(store.kind === 'github' && (cMsgs.length || store.pending.size || store.dirty || /저장 중/.test(S.status || ''))){ e.preventDefault(); e.returnValue = ''; } });
 
+  function rowOf(v){ const o = { list_key:v.list_key, id:v.id, en:v.en, kr:v.kr, count:v.count, wide:v.wide, filled:v.filled, order:ord(v), has_cover:v.has_cover, ver:v.ver, sort:v.sort }; if(v.repo) o.repo = v.repo; if(v.ratio) o.ratio = pruneRatio(v); if(v.mini && v.mini.length){ const has = new Set(ord(v)); o.mini = v.mini.filter(x => has.has(x)); } if(v.cm && v.has_cover) o.cm = 1; return o; }
+  function rowToVenue(row){
+    return { list_key:row.list_key, id:row.id, en:row.en || '', kr:row.kr || '', count:row.count || 24,
+      wide:row.wide || [], filled:row.filled || [], has_cover:!!row.has_cover, ver:row.ver || 0, sort:row.sort || 0, repo:row.repo || null, order:row.order || null, ratio:row.ratio || null, mini:row.mini || [], cm:!!row.cm };
+  }
   async function loadData(){
     const d = await store.load();
     LIST_KEYS.forEach(k => S.venues[k] = []); S.site = {};
     (d.venues || []).forEach(row => {
       if(!S.venues[row.list_key]) return;
-      S.venues[row.list_key].push({ list_key:row.list_key, id:row.id, en:row.en || '', kr:row.kr || '', count:row.count || 24,
-        wide:row.wide || [], filled:row.filled || [], has_cover:!!row.has_cover, ver:row.ver || 0, sort:row.sort || 0, repo:row.repo || null, order:row.order || null, ratio:row.ratio || null, mini:row.mini || [], cm:!!row.cm });
+      S.venues[row.list_key].push(rowToVenue(row));
     });
     LIST_KEYS.forEach(k => S.venues[k].sort((a, b) => (a.sort || 0) - (b.sort || 0)));
     (d.site || []).forEach(s => { S.site[s.slot] = s.ver || 1; });
@@ -2368,7 +2405,71 @@ const ArLB = (() => {
     if(changed.length) await preload(changed, 2500);   // 첫 화면 사진이 바뀌었으면 다 받아 둔 뒤 바꿔 끼움
     render();
     const r = parse(); if(r) checkAdmin(r);
+    if(S.admin) setTimeout(slimSite, 3000);
   })();
+  /* 관리자 화면을 다시 열거나 다른 앱/탭에서 돌아오면, 저장할 게 없을 때 최신 목록을 다시 받아 옴 (오래 열어 둔 창이 옛날 순서를 보여 주지 않게) */
+  let refreshing = false;
+  async function refreshIfIdle(){
+    if(refreshing || !S.admin || !S.ready || S.busy || document.visibilityState !== 'visible') return;
+    if(store.dirty || (store.pending && store.pending.size) || cMsgs.length) return;
+    if(Date.now() - hiddenAt < 20000) return;   // 사진 고르기 같은 잠깐의 전환은 무시
+    refreshing = true;
+    try {
+      const d = await store.load();
+      if(store.dirty || (store.pending && store.pending.size) || cMsgs.length || S.busy){ refreshing = false; return; }
+      /* 같은 홀 객체는 그대로 두고 내용만 최신으로 바꿈 (진행 중인 동작이 엉뚱한 홀을 잡지 않게) */
+      LIST_KEYS.forEach(k => {
+        const rows = (d.venues || []).filter(r => r.list_key === k);
+        S.venues[k] = rows.map(r => { const ex = S.venues[k].find(v => v.id === r.id); return ex ? Object.assign(ex, rowToVenue(r)) : rowToVenue(r); })
+          .sort((a, b) => (a.sort || 0) - (b.sort || 0));
+      });
+      (d.site || []).forEach(x => { S.site[x.slot] = x.ver || 1; });
+      render();
+    } catch(e){ console.warn('[archive] 새로고침 실패', e); }
+    refreshing = false;
+  }
+  /* 사이트 파일 다이어트: 사이트 파일(index.html) 안에 글자로 박혀 있는 사진이 있으면,
+     관리자로 들어왔을 때 자동으로 archive/site/ 에 사진 파일로 꺼내 두고 index.html을 가볍게 다시 저장함.
+     (사진은 원본 그대로 · 화면도 그대로 · 한 번 하고 나면 다시는 안 돌아감) */
+  async function slimSite(){
+    if(slimSite.done || store.kind !== 'github' || !store.ok) return;
+    const MARK = 'data:image/' + 'jpeg;base64,';
+    if(document.documentElement.innerHTML.indexOf(MARK) < 0){ slimSite.done = true; return; }
+    slimSite.done = true;
+    const hex = async t => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-1', new TextEncoder().encode(t)))).slice(0, 4).map(b => b.toString(16).padStart(2, '0')).join('');
+    for(let t = 0; t < 4; t++){
+      try {
+        const branch = (store.info[MAIN] && store.info[MAIN].branch) || 'main';
+        const ref = await store.api('/git/ref/heads/' + branch + '?t=' + Date.now(), {});
+        let html = await store.api('/contents/index.html?ref=' + ref.object.sha, { headers:{ 'Accept':'application/vnd.github.raw' }, raw:true });
+        const re = new RegExp('data:image\\/jpeg;base64,([A-Za-z0-9+\\/=]{400,})', 'g');
+        const found = new Map(); let m; while((m = re.exec(html))) if(!found.has(m[1])) found.set(m[1], '');
+        if(!found.size) return;
+        toast('사이트 가볍게 정리 중 · 사진 ' + found.size + '장 (잠시만요)');
+        const tree = []; let k = 0;
+        for(const b64 of Array.from(found.keys())){
+          k++; const path = 'archive/site/home-' + String(k).padStart(2, '0') + '-' + (await hex(b64)) + '.jpg';
+          const b = await store.api('/git/blobs', { method:'POST', body:JSON.stringify({ content:b64, encoding:'base64' }) });
+          tree.push({ path, mode:'100644', type:'blob', sha:b.sha }); found.set(b64, path);
+        }
+        html = html.replace(re, (all, b64) => found.get(b64));
+        html = html.replace(/<img (?![^>]*loading=)([^>]*src="archive\/site\/home-[^"]+")/g, '<img loading="lazy" decoding="async" $1');
+        tree.push({ path:'index.html', mode:'100644', type:'blob', content:html });
+        const head = await store.api('/git/commits/' + ref.object.sha, {});
+        const nt = await store.api('/git/trees', { method:'POST', body:JSON.stringify({ base_tree:head.tree.sha, tree }) });
+        const c = await store.api('/git/commits', { method:'POST', body:JSON.stringify({ message:'Archive: 사이트 파일 가볍게 (사진 ' + found.size + '장을 파일로 분리)', tree:nt.sha, parents:[ref.object.sha] }) });
+        await store.api('/git/refs/heads/' + branch, { method:'PATCH', body:JSON.stringify({ sha:c.sha }) });
+        toast('✓ 사이트 정리 완료 · 1~2분 뒤 더 빨라져요', 'done');
+        return;
+      } catch(e){
+        if(e.status === 422 && t < 3){ await new Promise(r => setTimeout(r, 2000 * (t + 1))); continue; }
+        slimSite.done = false; console.warn('[archive] 사이트 정리 실패', e); return;
+      }
+    }
+  }
+  let hiddenAt = 0;
+  document.addEventListener('visibilitychange', () => { if(document.visibilityState === 'hidden') hiddenAt = Date.now(); else refreshIfIdle(); });
+  window.addEventListener('pageshow', e => { if(e.persisted){ hiddenAt = 0; refreshIfIdle(); } });
 })();
 </script>
 <script>
