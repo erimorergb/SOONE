@@ -1441,7 +1441,7 @@ const ArLB = (() => {
     lead:'iPhone 16 Pro · iPhone 17 Pro · Old iPhone',
     preveil:'iPhone 16 Pro · Vintage iPhone XS · Digital Camera'
   };
-  const ARTISTS = [{ key:'director', label:'Director' }, { key:'lead', label:'Associate' }];
+  const ARTISTS = [{ key:'director', label:'Director' }, { key:'lead', label:'Second' }];
   const LIST_KEYS = [];
   CATS.forEach(c => c.key === 'preveil' ? LIST_KEYS.push('preveil') : ARTISTS.forEach(a => LIST_KEYS.push(c.key + '-' + a.key)));
 
@@ -2268,7 +2268,7 @@ const ArLB = (() => {
   document.addEventListener('contextmenu', noSave);
   document.addEventListener('dragstart', noSave);
 
-  /* 홀 검색 — 지금 보고 있는 무드 안에서 (Director·Associate 모두), 한글·영문, 띄어쓰기 무시 */
+  /* 홀 검색 — 지금 보고 있는 무드 안에서 (Director·Second 모두), 한글·영문, 띄어쓰기 무시 */
   const norm = s => String(s || '').toLowerCase().replace(/[\s\-_.·]/g, '');
   function renderSearch(q){
     const grid = root.querySelector('[data-vgrid]'), box = root.querySelector('[data-sres]'), r = S.route;
