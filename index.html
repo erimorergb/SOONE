@@ -3,7 +3,23 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-<title>SOON:E — love, in its truest form</title>
+<title>수네스냅 SOON:E — love, in its truest form</title>
+<meta name="keywords" content="수네스냅,수네 스냅,SOON:E,soone.snap,아이폰스냅,본식스냅,웨딩스냅,본식 아이폰스냅,서브스냅,프리베일">
+<meta name="robots" content="index,follow">
+<link rel="canonical" href="https://erimorergb.github.io/SOONE/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="수네스냅 SOON:E">
+<meta property="og:title" content="수네스냅 SOON:E — love, in its truest form">
+<meta property="og:url" content="https://erimorergb.github.io/SOONE/">
+<meta property="og:image" content="https://erimorergb.github.io/SOONE/archive/site/hero-main.jpg">
+<meta property="og:locale" content="ko_KR">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="수네스냅 SOON:E — love, in its truest form">
+<meta name="twitter:image" content="https://erimorergb.github.io/SOONE/archive/site/hero-main.jpg">
+<!-- 검색 등록 확인 코드 (구글 서치콘솔 · 네이버 서치어드바이저) 받으면 이 아래에 한 줄씩 넣기 -->
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"ProfessionalService","name":"수네스냅","alternateName":["SOON:E","수네 스냅","SOONE","soone.snap"],"url":"https://erimorergb.github.io/SOONE/","image":"https://erimorergb.github.io/SOONE/archive/site/hero-main.jpg","logo":"https://erimorergb.github.io/SOONE/archive/site/hero-main.jpg","sameAs":["https://instagram.com/soone.snap","http://pf.kakao.com/_fxgEfX"],"slogan":"Love, in its truest form.","areaServed":"KR","serviceType":["본식스냅","아이폰스냅","웨딩스냅"]}
+</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;1,400&display=swap">
 
@@ -677,6 +693,7 @@ window.SOONE_ARCHIVE_CONFIG = {
 </script>
 </head>
 <body class="t-fade">
+<h1 style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;">수네스냅 SOON:E — love, in its truest form</h1>
 
 <button class="heart-btn" aria-label="메뉴 열기" onclick="toggleMenu()">
   <span class="hw"><span class="ho">&#9825;</span><span class="hf">&#9829;</span></span>
@@ -2252,7 +2269,7 @@ const ArLB = (() => {
     e.preventDefault();
     const f = e.target, err = f.querySelector('[data-login-err]');
     err.textContent = '';
-    try { await store.signIn(f.pw.value.trim()); S.admin = true; S.login = false; await loadData(); render(); setTimeout(slimSite, 3000); }
+    try { await store.signIn(f.pw.value.trim()); S.admin = true; S.login = false; await loadData(); render(); setTimeout(slimSite, 3000); setTimeout(ensureSitemap, 9000); }
     catch(x){ console.error(x); err.textContent = '토큰을 확인해 주세요. (SOONE 저장소 쓰기 권한이 필요해요)'; }
   });
 
@@ -2405,7 +2422,7 @@ const ArLB = (() => {
     if(changed.length) await preload(changed, 2500);   // 첫 화면 사진이 바뀌었으면 다 받아 둔 뒤 바꿔 끼움
     render();
     const r = parse(); if(r) checkAdmin(r);
-    if(S.admin) setTimeout(slimSite, 3000);
+    if(S.admin){ setTimeout(slimSite, 3000); setTimeout(ensureSitemap, 9000); }
   })();
   /* 관리자 화면을 다시 열거나 다른 앱/탭에서 돌아오면, 저장할 게 없을 때 최신 목록을 다시 받아 옴 (오래 열어 둔 창이 옛날 순서를 보여 주지 않게) */
   let refreshing = false;
@@ -2466,6 +2483,25 @@ const ArLB = (() => {
         slimSite.done = false; console.warn('[archive] 사이트 정리 실패', e); return;
       }
     }
+  }
+  /* 검색엔진용 sitemap.xml — 저장소에 없으면 관리자 로그인 때 한 번 자동으로 만들어 둠 */
+  async function ensureSitemap(){
+    if(ensureSitemap.done || store.kind !== 'github' || !store.ok) return; ensureSitemap.done = true;
+    try {
+      try { await store.api('/contents/sitemap.xml', {}); return; } catch(e){ if(e.status !== 404) return; }
+      const branch = (store.info[MAIN] && store.info[MAIN].branch) || 'main';
+      const xml = '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url><loc>https://erimorergb.github.io/SOONE/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>\n</urlset>\n';
+      for(let t = 0; t < 4; t++){
+        try {
+          const ref = await store.api('/git/ref/heads/' + branch + '?t=' + Date.now(), {});
+          const head = await store.api('/git/commits/' + ref.object.sha, {});
+          const nt = await store.api('/git/trees', { method:'POST', body:JSON.stringify({ base_tree:head.tree.sha, tree:[{ path:'sitemap.xml', mode:'100644', type:'blob', content:xml }] }) });
+          const c = await store.api('/git/commits', { method:'POST', body:JSON.stringify({ message:'검색엔진용 sitemap.xml', tree:nt.sha, parents:[ref.object.sha] }) });
+          await store.api('/git/refs/heads/' + branch, { method:'PATCH', body:JSON.stringify({ sha:c.sha }) });
+          return;
+        } catch(e){ if(e.status === 422 && t < 3){ await new Promise(r => setTimeout(r, 2500 * (t + 1))); continue; } throw e; }
+      }
+    } catch(e){ ensureSitemap.done = false; console.warn('[archive] sitemap 실패', e); }
   }
   let hiddenAt = 0;
   document.addEventListener('visibilitychange', () => { if(document.visibilityState === 'hidden') hiddenAt = Date.now(); else refreshIfIdle(); });
